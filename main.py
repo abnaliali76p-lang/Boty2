@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 # --- الإعدادات الأساسية ---
 TOKEN = os.environ.get("BOT_TOKEN")
 ADMIN_ID = 8873553496
-BOT_USERNAME = "CASFAWBOT"
+BOT_USERNAME = "CASFXWBOT"
 MONGO_URI = os.environ.get("MONGO_URI")
 PORT = int(os.environ.get("PORT", 5001))
 
