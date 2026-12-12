@@ -45,6 +45,7 @@ DEFAULT_SHARE_URL = f"https://t.me/share/url?url={urllib.parse.quote(DEFAULT_SHA
 
 DEFAULT_CONFIG = {
     "_id": "main_config",
+    "welcome_sticker": "",  # معرف ملصق الترحيب (يمكن تعيينه من لوحة الأدمن)
     "video_url": "https://files.catbox.moe/k79dhg.mp4",
     "welcome_text": (
         "<b>היי {name}! רוצים טעם מהסוד? 🤤\n\n"
@@ -117,18 +118,37 @@ def send_welcome_message(user_id, first_name):
         except:
             pass
 
+    # إرسال ملصق الترحيب إذا كان مفعلاً
+    sticker_id = cfg.get("welcome_sticker", "").strip()
+    if sticker_id:
+        try:
+            bot.send_sticker(user_id, sticker_id, protect_content=True)
+        except Exception as e:
+            print(f"Error sending welcome sticker: {e}")
+
     welcome_caption = cfg["welcome_text"].replace("{name}", str(first_name))
     markup = build_welcome_markup()
+    video_val = (cfg.get("video_url") or "").strip()
 
     try:
-        bot.send_video(
-            user_id,
-            cfg["video_url"],
-            caption=welcome_caption,
-            parse_mode="HTML",
-            protect_content=True,
-            reply_markup=markup
-        )
+        if video_val:
+            bot.send_video(
+                user_id,
+                video_val,
+                caption=welcome_caption,
+                parse_mode="HTML",
+                protect_content=True,
+                reply_markup=markup
+            )
+        else:
+            bot.send_message(
+                user_id,
+                welcome_caption,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+                protect_content=True,
+                reply_markup=markup
+            )
     except Exception as e:
         print(f"Error sending welcome: {e}")
 
@@ -212,6 +232,8 @@ def get_admin_panel_markup():
     delay_label = "فوري (0 د)" if delay == 0 else f"كل {delay} دقيقة"
     groups_count = groups_col.count_documents({})
     users_count = users_col.count_documents({})
+    sticker_status = "✅" if cfg.get("welcome_sticker") else "❌"
+    video_status = "✅" if cfg.get("video_url") else "❌"
 
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.add(
@@ -220,14 +242,17 @@ def get_admin_panel_markup():
     )
     markup.add(
         types.InlineKeyboardButton("📝 نص الترحيب", callback_data="adm_edit_welcome"),
-        types.InlineKeyboardButton("🎬 فيديو الترحيب", callback_data="adm_edit_video")
+        types.InlineKeyboardButton(f"🎬 فيديو الترحيب ({video_status})", callback_data="adm_edit_video")
     )
     markup.add(
-        types.InlineKeyboardButton("👑 نص الـ VIP", callback_data="adm_edit_vip"),
-        types.InlineKeyboardButton("🔘 إدارة الأزرار", callback_data="adm_buttons")
+        types.InlineKeyboardButton(f"🎭 ملصق الترحيب ({sticker_status})", callback_data="adm_edit_sticker"),
+        types.InlineKeyboardButton("👑 نص الـ VIP", callback_data="adm_edit_vip")
     )
     markup.add(
-        types.InlineKeyboardButton(f"📊 المشتركين ({users_count})", callback_data="adm_stats"),
+        types.InlineKeyboardButton("🔘 إدارة الأزرار", callback_data="adm_buttons"),
+        types.InlineKeyboardButton(f"📊 المشتركين ({users_count})", callback_data="adm_stats")
+    )
+    markup.add(
         types.InlineKeyboardButton("🔄 تصفير الـ 24 ساعة", callback_data="adm_reset_prompt")
     )
     return markup
@@ -236,10 +261,14 @@ def send_admin_panel(chat_id, message_id=None):
     admin_states.pop(chat_id, None)
     cfg = get_config()
     pending_count = requests_col.count_documents({})
+    sticker_text = "مفعّل ✅" if cfg.get("welcome_sticker") else "غير مفعّل ❌"
+    video_text = "مفعّل ✅" if cfg.get("video_url") else "محذوف (نص فقط) ❌"
     text = (
         "⚙️ <b>لوحة تحكم البوت الشاملة</b>\n\n"
         f"• <b>مدة قبول الطلبات:</b> {cfg.get('approve_delay', 5)} دقيقة\n"
         f"• <b>الطلبات في الانتظار حالياً:</b> {pending_count}\n"
+        f"• <b>فيديو الترحيب:</b> {video_text}\n"
+        f"• <b>ملصق الترحيب:</b> {sticker_text}\n"
         f"• <b>عدد الأزرار النشطة:</b> {len(cfg.get('buttons', []))}\n\n"
         "اختر القسم الذي تريد تعديله من الأسفل:"
     )
@@ -442,7 +471,7 @@ def handle_callbacks(call):
         bot.answer_callback_query(call.id, f"✅ تم قبول {approved} طلب فوراً!", show_alert=True)
         send_admin_panel(ADMIN_ID, call.message.message_id)
 
-    # --- تعديل النصوص والفيديو ---
+    # --- تعديل النصوص والفيديو والملصق ---
     elif data == "adm_edit_welcome":
         admin_states[ADMIN_ID] = {"action": "wait_welcome_text"}
         markup = types.InlineKeyboardMarkup()
@@ -470,12 +499,40 @@ def handle_callbacks(call):
     elif data == "adm_edit_video":
         admin_states[ADMIN_ID] = {"action": "wait_video"}
         markup = types.InlineKeyboardMarkup()
+        if cfg.get("video_url"):
+            markup.add(types.InlineKeyboardButton("🗑️ حذف الفيديو (إبقاء النص فقط)", callback_data="adm_del_video"))
         markup.add(types.InlineKeyboardButton("❌ إلغاء", callback_data="adm_main"))
+        status_note = "مفعّل حالياً ✅" if cfg.get("video_url") else "محذوف حالياً (نص وأزرار فقط) ❌"
         bot.edit_message_text(
-            "🎬 <b>تغيير فيديو الترحيب</b>\n\n"
-            "أرسل الآن <b>رابط الفيديو المباشر</b> أو قم <b>برفع ملف الفيديو</b> مباشرة هنا في المحادثة:",
+            "🎬 <b>إدارة فيديو الترحيب</b>\n\n"
+            f"• <b>الحالة الحالية:</b> {status_note}\n\n"
+            "أرسل الآن <b>رابط الفيديو المباشر</b> أو قم <b>برفع ملف الفيديو</b> مباشرة هنا في المحادثة، أو اضغط على زر الحذف لإبقاء النص والأزرار فقط:",
             ADMIN_ID, call.message.message_id, parse_mode="HTML", reply_markup=markup
         )
+
+    elif data == "adm_del_video":
+        update_config({"video_url": ""})
+        bot.answer_callback_query(call.id, "🗑️ تم حذف الفيديو، سيُرسل النص والأزرار فقط", show_alert=True)
+        send_admin_panel(ADMIN_ID, call.message.message_id)
+
+    elif data == "adm_edit_sticker":
+        admin_states[ADMIN_ID] = {"action": "wait_sticker"}
+        markup = types.InlineKeyboardMarkup()
+        if cfg.get("welcome_sticker"):
+            markup.add(types.InlineKeyboardButton("🗑️ حذف الملصق الحالي", callback_data="adm_del_sticker"))
+        markup.add(types.InlineKeyboardButton("❌ إلغاء", callback_data="adm_main"))
+        status_note = f"<code>{cfg['welcome_sticker']}</code>" if cfg.get("welcome_sticker") else "لا يوجد ملصق حالياً"
+        bot.edit_message_text(
+            "🎭 <b>إدارة ملصق الترحيب</b>\n\n"
+            f"• <b>الحالة الحالية:</b> {status_note}\n\n"
+            "✍️ أرسل الآن <b>أي ملصق تيليجرام (Sticker)</b> مباشرة هنا في المحادثة ليتم اعتماده في رسالة الترحيب:",
+            ADMIN_ID, call.message.message_id, parse_mode="HTML", reply_markup=markup
+        )
+
+    elif data == "adm_del_sticker":
+        update_config({"welcome_sticker": ""})
+        bot.answer_callback_query(call.id, "🗑️ تم حذف ملصق الترحيب", show_alert=True)
+        send_admin_panel(ADMIN_ID, call.message.message_id)
 
     # --- إدارة الأزرار (إضافة، تعديل، حذف) ---
     elif data == "adm_buttons":
@@ -644,6 +701,20 @@ def handle_admin_inputs(message):
             send_admin_panel(ADMIN_ID)
         else:
             bot.reply_to(message, "⚠️ يرجى إرسال ملف فيديو مباشر أو رابط يبدأ بـ http:")
+        return
+
+    # 5.5 حفظ ملصق الترحيب
+    elif action == "wait_sticker":
+        if message.sticker:
+            update_config({"welcome_sticker": message.sticker.file_id})
+            bot.reply_to(message, "✅ تم حفظ ملصق الترحيب بنجاح.")
+            send_admin_panel(ADMIN_ID)
+        elif message.text:
+            update_config({"welcome_sticker": message.text.strip()})
+            bot.reply_to(message, "✅ تم حفظ معرف الملصق بنجاح.")
+            send_admin_panel(ADMIN_ID)
+        else:
+            bot.reply_to(message, "⚠️ يرجى إرسال ملصق تيليجرام (Sticker) مباشرة:")
         return
 
     # 6. تعديل اسم زر موجود
